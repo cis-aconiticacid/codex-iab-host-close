@@ -992,6 +992,40 @@ async fn resumed_paginated_rollout_continues_after_ordinal_gap() -> std::io::Res
 }
 
 #[tokio::test]
+async fn resumed_paginated_rollout_continues_after_float_token_count_tail() -> std::io::Result<()> {
+    let home = TempDir::new().expect("temp dir");
+    let config = test_config(home.path());
+    let rollout_path = home.path().join("rollout.jsonl");
+    write_paginated_rollout(&rollout_path, ThreadId::new(), &[4])?;
+
+    let mut file = fs::OpenOptions::new().append(true).open(&rollout_path)?;
+    writeln!(
+        file,
+        r#"{{"timestamp":"2026-07-09T00:00:05Z","ordinal":5,"type":"event_msg","payload":{{"type":"token_count","info":null,"rate_limits":{{"limit_id":null,"limit_name":null,"primary":{{"used_percent":0.0,"window_minutes":60,"resets_at":1800000000}},"secondary":{{"used_percent":12.5,"window_minutes":10080,"resets_at":1800100000}},"credits":null,"individual_limit":null,"spend_control_reached":null,"plan_type":null,"rate_limit_reached_type":null}}}}}}"#
+    )?;
+    drop(file);
+
+    let recorder =
+        RolloutRecorder::new(&config, RolloutRecorderParams::resume(rollout_path.clone())).await?;
+    recorder
+        .record_canonical_items(&[agent_message_item("after-update-restart")])
+        .await?;
+    recorder.flush().await?;
+
+    let ordinals = fs::read_to_string(&rollout_path)?
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .map(|value| value.get("ordinal").and_then(serde_json::Value::as_u64))
+                .map_err(std::io::Error::other)
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
+    assert_eq!(ordinals, vec![Some(0), Some(4), Some(5), Some(6)]);
+    recorder.shutdown().await
+}
+
+#[tokio::test]
 async fn resumed_paginated_rollout_repairs_unsafe_tail() -> std::io::Result<()> {
     let valid_unterminated = serde_json::to_string(&RolloutLine {
         timestamp: "2026-07-09T00:00:05Z".to_string(),
