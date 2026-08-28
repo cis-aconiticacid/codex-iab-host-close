@@ -1,34 +1,46 @@
-# Keep a frozen browser tab closable
+# Close a frozen in-app browser tab from the main process
 
-A broken page should not take the Codex window hostage. In Desktop
-`26.820.9563.0`, closing an in-app browser tab still depends on the UI renderer:
-the main process sends the close command to that renderer, then waits for it to
-report that the webview was destroyed. If the renderer is frozen, the close
-button and the native close-tab shortcut both get stuck behind it.
+## Why closing gets stuck
 
-Reports such as [#33822](https://github.com/openai/codex/issues/33822) and
-[#33016](https://github.com/openai/codex/issues/33016) cover the broader freeze
-problem. This patch does not try to fix large-output rendering or
-virtualization. It only makes sure a frozen tab still has an escape route.
+Codex Desktop `26.820.9563.0` asks the UI renderer to close an in-app browser
+tab. The main process sends a close command, then waits for the renderer to
+report that the webview was destroyed. When that renderer stops processing
+messages, the tab's close button and the native close-tab shortcut stop working
+with it.
 
-The main process already owns the guest `webContents`, so the fix is small. The
-close-tab shortcut now calls `closePage` in the main process. A `closed`
-teardown is finalized there immediately, and the guest is closed with
-`webContents.close({ waitForBeforeUnload: false })`. The renderer still gets a
-message so it can update its UI, but that message is no longer required to
-finish the close. Suspension and restore keep their existing behavior.
+The main process already holds the guest `webContents`. It can close the guest
+without waiting for the renderer that is stuck.
 
-I did not use `forcefullyCrashRenderer()`. Electron may place several pages in
-one renderer process, so killing that process can also kill an unrelated tab.
+[#33822](https://github.com/openai/codex/issues/33822) and
+[#33016](https://github.com/openai/codex/issues/33016) track related freezes
+caused by large output and long conversations. This patch does not change
+rendering limits or virtualization. It changes only the close path.
 
-## What is tested
+## What this patch changes
 
-All five focused tests pass. They cover a frozen renderer, duplicate teardown,
-an already-destroyed guest, fingerprint drift, and double patching. The patch
-also applies cleanly to the shipped `26.820.9563.0` main bundle, and the patched
-JavaScript passes `node --check`.
+- The main-process close-tab shortcut calls `closePage` directly.
+- The main process finalizes a teardown whose reason is `closed`.
+- The guest closes with
+  `webContents.close({ waitForBeforeUnload: false })`.
+- The renderer notification remains for UI cleanup, but closing no longer waits
+  for its reply.
 
-To run the checks:
+Suspension and restore still use the existing teardown path.
+
+The patch does not call `forcefullyCrashRenderer()`. Electron may place more
+than one page in a renderer process, so force-crashing it can also terminate a
+page that is still working.
+
+## What the tests cover
+
+The five tests cover a renderer that throws during notification, a repeated
+close request, an already-destroyed guest, a changed release fingerprint, and
+an attempt to patch the same bundle twice. They all pass.
+
+The patcher also matched the shipped `26.820.9563.0` main bundle. The patched
+bundle passed `node --check`.
+
+Run the checks with:
 
 ```powershell
 node --test desktop-iab-host-close/host-owned-close.test.mjs
@@ -36,11 +48,13 @@ node desktop-iab-host-close/patch-bundle.mjs <main-bundle.js> <patched-main-bund
 node --check <patched-main-bundle.js>
 ```
 
-The script writes a new bundle. It does not touch the installed AppX package.
+The script writes a separate bundle and does not modify the installed AppX
+package.
 
-## Current boundary
+## Where this stands upstream
 
-This is a private patch prototype, not an upstream-ready PR. The public
-`openai/codex` repository does not include the Electron main-process source. To
-submit the fix, the same small change needs to be applied in OpenAI's Desktop
-source tree after the maintainers provide the right contribution path.
+This private branch contains a release-specific patch and its tests. It is not
+ready for an upstream PR because `openai/codex` does not publish the Electron
+main-process source. If the maintainers provide that source location or another
+supported contribution path, the lifecycle change can be moved there without
+the bundle patcher.
