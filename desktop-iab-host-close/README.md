@@ -1,27 +1,34 @@
-# Codex IAB host-owned close
+# Keep a frozen browser tab closable
 
-Private work-in-progress for Codex Desktop `26.820.9563.0`.
+A broken page should not take the Codex window hostage. In Desktop
+`26.820.9563.0`, closing an in-app browser tab still depends on the UI renderer:
+the main process sends the close command to that renderer, then waits for it to
+report that the webview was destroyed. If the renderer is frozen, the close
+button and the native close-tab shortcut both get stuck behind it.
 
-The packaged Desktop main process owns each Browser sidebar guest `webContents`,
-but the current close path delegates both the close command and teardown
-completion to the UI renderer. If that renderer is frozen, neither the visible
-close control nor the native close-tab accelerator can complete the teardown.
+Reports such as [#33822](https://github.com/openai/codex/issues/33822) and
+[#33016](https://github.com/openai/codex/issues/33016) cover the broader freeze
+problem. This patch does not try to fix large-output rendering or
+virtualization. It only makes sure a frozen tab still has an escape route.
 
-This patch keeps the normal renderer notification for reconciliation while
-moving close completion into the main process:
+The main process already owns the guest `webContents`, so the fix is small. The
+close-tab shortcut now calls `closePage` in the main process. A `closed`
+teardown is finalized there immediately, and the guest is closed with
+`webContents.close({ waitForBeforeUnload: false })`. The renderer still gets a
+message so it can update its UI, but that message is no longer required to
+finish the close. Suspension and restore keep their existing behavior.
 
-1. The main-process close-tab accelerator calls `closePage` directly.
-2. A `closed` teardown is finalized synchronously by the main process.
-3. Guest `webContents.close({ waitForBeforeUnload: false })` is explicit.
-4. Suspension and restore behavior are unchanged.
+I did not use `forcefullyCrashRenderer()`. Electron may place several pages in
+one renderer process, so killing that process can also kill an unrelated tab.
 
-`forcefullyCrashRenderer()` is deliberately excluded. Electron warns that
-multiple `webContents` can share one renderer process, so force-crashing it can
-take unrelated tabs with it.
+## What is tested
 
-## Validation
+All five focused tests pass. They cover a frozen renderer, duplicate teardown,
+an already-destroyed guest, fingerprint drift, and double patching. The patch
+also applies cleanly to the shipped `26.820.9563.0` main bundle, and the patched
+JavaScript passes `node --check`.
 
-Run:
+To run the checks:
 
 ```powershell
 node --test desktop-iab-host-close/host-owned-close.test.mjs
@@ -29,11 +36,11 @@ node desktop-iab-host-close/patch-bundle.mjs <main-bundle.js> <patched-main-bund
 node --check <patched-main-bundle.js>
 ```
 
-The patcher is release-fingerprinted and refuses to modify an unknown or
-already-patched bundle. It does not modify the installed AppX package.
+The script writes a new bundle. It does not touch the installed AppX package.
 
-The public `openai/codex` repository does not contain the Desktop Electron main
-process source. This directory is therefore a tested private patch artifact,
-not yet an upstream-ready pull request. The source-level change must be applied
-in OpenAI's Desktop repository once maintainers provide that contribution
-surface.
+## Current boundary
+
+This is a private patch prototype, not an upstream-ready PR. The public
+`openai/codex` repository does not include the Electron main-process source. To
+submit the fix, the same small change needs to be applied in OpenAI's Desktop
+source tree after the maintainers provide the right contribution path.
