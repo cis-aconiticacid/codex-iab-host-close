@@ -11,10 +11,6 @@ export function closeGuestFromHost({
     webContents.close({ waitForBeforeUnload: false });
   }
 
-  try {
-    notifyRenderer();
-  } catch {
-    // Renderer notification is reconciliation only. It cannot own close completion.
-  }
+  notifyRenderer();
   return true;
 }

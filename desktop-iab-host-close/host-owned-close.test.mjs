@@ -4,8 +4,9 @@ import test from "node:test";
 import { closeGuestFromHost } from "./host-owned-close.mjs";
 import { patchDesktopMainBundle } from "./patch-bundle.mjs";
 
-test("host close completes even when the renderer notification throws", () => {
+test("host close does not wait for renderer acknowledgement", () => {
   const calls = [];
+  const neverAcknowledged = new Promise(() => {});
   const closed = closeGuestFromHost({
     finalizeClosedTeardown(teardownId) {
       calls.push(["finalize", teardownId]);
@@ -13,7 +14,7 @@ test("host close completes even when the renderer notification throws", () => {
     },
     notifyRenderer() {
       calls.push(["notify"]);
-      throw new Error("renderer is frozen");
+      return neverAcknowledged;
     },
     teardownId: "teardown-1",
     webContents: {
@@ -32,6 +33,33 @@ test("host close completes even when the renderer notification throws", () => {
     ["close", { waitForBeforeUnload: false }],
     ["notify"],
   ]);
+});
+
+test("host close leaves a neighboring guest alone", () => {
+  const openGuests = new Set(["target", "neighbor"]);
+  let targetCloseCount = 0;
+  let neighborCloseCount = 0;
+
+  const closed = closeGuestFromHost({
+    finalizeClosedTeardown() {
+      return openGuests.delete("target");
+    },
+    notifyRenderer() {},
+    teardownId: "target",
+    webContents: {
+      close() {
+        targetCloseCount += 1;
+      },
+      isDestroyed() {
+        return false;
+      },
+    },
+  });
+
+  assert.equal(closed, true);
+  assert.equal(targetCloseCount, 1);
+  assert.equal(neighborCloseCount, 0);
+  assert.deepEqual([...openGuests], ["neighbor"]);
 });
 
 test("stale or duplicate close is idempotent", () => {

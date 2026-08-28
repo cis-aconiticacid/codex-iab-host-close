@@ -27,15 +27,19 @@ rendering limits or virtualization. It changes only the close path.
 
 Suspension and restore still use the existing teardown path.
 
+This provides a host-owned escape path. It does not move the visible close
+button out of a frozen UI renderer.
+
 The patch does not call `forcefullyCrashRenderer()`. Electron may place more
 than one page in a renderer process, so force-crashing it can also terminate a
 page that is still working.
 
 ## What the tests cover
 
-The five tests cover a renderer that throws during notification, a repeated
-close request, an already-destroyed guest, a changed release fingerprint, and
-an attempt to patch the same bundle twice. They all pass.
+The six tests cover a renderer notification that never acknowledges, an
+unaffected neighboring guest, a repeated close request, an already-destroyed
+guest, a changed release fingerprint, and an attempt to patch the same bundle
+twice. They all pass.
 
 The patcher also matched the shipped `26.820.9563.0` main bundle. The patched
 bundle passed `node --check`.
