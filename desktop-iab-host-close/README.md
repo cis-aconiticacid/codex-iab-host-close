@@ -55,10 +55,9 @@ node --check <patched-main-bundle.js>
 The script writes a separate bundle and does not modify the installed AppX
 package.
 
-## Where this stands upstream
+## What this branch is
 
-This private branch contains a release-specific patch and its tests. It is not
-ready for an upstream PR because `openai/codex` does not publish the Electron
-main-process source. If the maintainers provide that source location or another
-supported contribution path, the lifecycle change can be moved there without
-the bundle patcher.
+This public fork contains a release-specific reference implementation and its
+tests. It is shared as evidence for the close-path issue. The bundle patcher
+records the exact packaged call path tested on Desktop `26.820.9563.0`; it is
+not an installed product modification or a full runtime validation.
